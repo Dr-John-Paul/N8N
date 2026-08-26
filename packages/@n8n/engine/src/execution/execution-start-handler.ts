@@ -1,5 +1,6 @@
 import { UnexpectedError } from '../common';
 import { findTriggerNode } from '../graph';
+import type { LifecycleEventPublisher } from '../lifecycle-events';
 import type { ExecutionEnqueuedEvent, OrchestrationMessage, WorkQueue } from '../queue';
 import type { ExecutionStore } from './execution-store';
 import { DEFAULT_TRIGGER_OUTPUTS } from './execution.types';
@@ -18,6 +19,7 @@ export class ExecutionStartHandler {
 		private readonly executionStore: ExecutionStore,
 		private readonly stepStore: StepStore,
 		private readonly orchestrationQueue: WorkQueue<OrchestrationMessage>,
+		private readonly lifecycleEventPublisher: LifecycleEventPublisher,
 	) {}
 
 	async handle(event: ExecutionEnqueuedEvent): Promise<void> {
@@ -30,6 +32,20 @@ export class ExecutionStartHandler {
 		if (!claimed) return;
 
 		const execution = await this.executionStore.loadExecution(event.executionId);
+
+		// The claim above is the `queued -> running` transition, so this worker is
+		// the only one that can announce it. Announced after the load rather than
+		// straight after the claim because `workflowId` and `mode` save every
+		// consumer a round trip, and the load only reads. A load that throws leaves
+		// the execution running and unannounced, which reconciliation (CAT-2938)
+		// owns — the stream trades completeness for freshness by design.
+		this.lifecycleEventPublisher.publish({
+			type: 'execution:started',
+			executionId: execution.id,
+			workflowId: execution.workflowId,
+			mode: execution.mode,
+			at: new Date().toISOString(),
+		});
 
 		const trigger = findTriggerNode(execution.graph);
 		if (!trigger) {
