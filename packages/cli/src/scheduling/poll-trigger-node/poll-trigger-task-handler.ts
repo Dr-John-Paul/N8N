@@ -110,12 +110,17 @@ export class PollTriggerTaskHandler implements TaskHandler {
 
 		const node = this.resolveTriggerNode(workflowData, nodeId, task);
 
+		let midPollDispatched = false;
 		const { workflow, pollFunctions } =
 			await this.triggerExecutionContextFactory.createPollExecutionContext(
 				workflowData,
 				node,
 				{ taskId: task.id, leaseEpoch: task.leaseEpoch },
 				state?.cursor,
+				() => {
+					midPollDispatched = true;
+					report.dispatched();
+				},
 			);
 
 		// Poll and hand-off share one staging scope, so a cursor staged here can only
@@ -220,6 +225,19 @@ export class PollTriggerTaskHandler implements TaskHandler {
 						'Failed to commit the poll cursor; the next poll repeats the same window',
 						{ taskId: task.id, jobId: task.jobId, workflowId, nodeId, error },
 					);
+				}
+
+				if (midPollDispatched) {
+					this.logger.debug(
+						'Poll returned no new data; mid-poll emits already dispatched executions',
+						{
+							taskId: task.id,
+							jobId: task.jobId,
+							workflowId,
+							nodeId,
+						},
+					);
+					return report.dispatched();
 				}
 
 				this.logger.debug('Poll returned no new data; nothing to hand off', {

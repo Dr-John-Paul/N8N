@@ -1,3 +1,5 @@
+/* eslint-disable @typescript-eslint/naming-convention */
+import { Time } from '@n8n/constants';
 import { createDeferredPromise } from '@n8n/utils/promise/deferred-promise';
 import type {
 	ICredentialDataDecryptedObject,
@@ -44,6 +46,8 @@ export class PollContext extends NodeExecutionContext implements IPollFunctions 
 		// staging scope (e.g. a manual test run).
 		private readonly resolveNodeStaticData: () => IDataObject = () =>
 			this.workflow.getStaticData('node', this.node),
+		readonly getPollBudgetMs: IPollFunctions['getPollBudgetMs'] = () =>
+			5 * Time.minutes.toMilliseconds,
 	) {
 		super(workflow, node, additionalData, mode);
 

@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/unbound-method */
 import type { Logger } from '@n8n/backend-common';
+import type { GlobalConfig } from '@n8n/config';
 import type { Project, WorkflowEntity } from '@n8n/db';
 import type { IDeferredPromise } from '@n8n/utils/promise/deferred-promise';
 import { createDeferredPromise } from '@n8n/utils/promise/deferred-promise';
@@ -97,6 +98,7 @@ describe('TriggerExecutionContextFactory', () => {
 			ownershipService,
 			nodeTypes,
 			pollCursorService,
+			mock<GlobalConfig>({ scheduler: { pollTimeoutSeconds: 45, leaseDurationSeconds: 60 } }),
 		);
 	});
 
@@ -1071,6 +1073,89 @@ describe('TriggerExecutionContextFactory', () => {
 				expect(scopedLogger.error).toHaveBeenCalled();
 				expect(unhandled).toEqual([]);
 			});
+
+			test('notifies onDispatched once per handed-off emit, skipping fenced-out ones', async () => {
+				const onDispatched = vi.fn();
+				const getPollFunctions = factory.getExecutePollFunctions(
+					mock<IWorkflowBase>({ id: 'wf-1', name: 'Test Workflow' }),
+					additionalData,
+					mode,
+					activation,
+					async () => mock<IWorkflowBase>({ id: 'wf-1', name: 'Test Workflow' }),
+					undefined,
+					undefined,
+					onDispatched,
+				);
+				const dispatchContext = getPollFunctions(
+					workflow,
+					node,
+					additionalData,
+					mode,
+					activation,
+				) as RunnablePollFunctions;
+
+				// The first emit is fenced out (no execution row), the second hands off.
+				workflowExecutionService.runPolledWorkflow
+					.mockResolvedValueOnce(undefined)
+					.mockResolvedValueOnce('exec-polled');
+
+				await dispatchContext.__runPoll(async () => {
+					Object.assign(dispatchContext.getWorkflowStaticData('node'), { lastItemId: 'a' });
+					dispatchContext.__emit(pollData);
+					Object.assign(dispatchContext.getWorkflowStaticData('node'), { lastItemId: 'b' });
+					dispatchContext.__emit(pollData);
+				});
+				await sleep(0);
+
+				expect(workflowExecutionService.runPolledWorkflow).toHaveBeenCalledTimes(2);
+				expect(onDispatched).toHaveBeenCalledTimes(1);
+			});
+		});
+
+		describe('getPollBudgetMs', () => {
+			const buildBudgetContext = (pollTimeoutSeconds: number, leaseDurationSeconds: number) => {
+				const globalConfig = mock<GlobalConfig>({
+					scheduler: { pollTimeoutSeconds, leaseDurationSeconds },
+				});
+				const budgetFactory = new TriggerExecutionContextFactory(
+					mock<Logger>({ scoped: vi.fn().mockReturnValue(scopedLogger) }),
+					errorReporter,
+					activeExecutions,
+					eventService,
+					executionService,
+					workflowStaticDataService,
+					workflowExecutionService,
+					storageConfig,
+					workflowPublishedDataService,
+					scheduleTriggerJobRegistrar,
+					ownershipService,
+					nodeTypes,
+					pollCursorService,
+					globalConfig,
+				);
+				const getPollFunctions = budgetFactory.getExecutePollFunctions(
+					mock<IWorkflowBase>({ id: 'wf-1', name: 'Test Workflow' }),
+					additionalData,
+					mode,
+					activation,
+					async () => mock<IWorkflowBase>({ id: 'wf-1', name: 'Test Workflow' }),
+				);
+				return getPollFunctions(workflow, node, additionalData, mode, activation);
+			};
+
+			// Budget = min(poll timeout, lease duration) minus a margin of
+			// max(20%, 5s), so a node that exhausts it still finishes its
+			// in-flight batch before the engine abandons the tick.
+			test.each([
+				{ pollTimeoutSeconds: 45, leaseDurationSeconds: 60, expected: 36_000 },
+				{ pollTimeoutSeconds: 100, leaseDurationSeconds: 60, expected: 48_000 },
+			])(
+				'derives $expected ms from a $pollTimeoutSeconds s timeout under a $leaseDurationSeconds s lease',
+				({ pollTimeoutSeconds, leaseDurationSeconds, expected }) => {
+					const budgetContext = buildBudgetContext(pollTimeoutSeconds, leaseDurationSeconds);
+					expect(budgetContext.getPollBudgetMs()).toBe(expected);
+				},
+			);
 		});
 
 		test('throws when the node reads its static data outside of a poll', () => {
@@ -1425,6 +1510,7 @@ describe('TriggerExecutionContextFactory', () => {
 				expect.any(Function),
 				undefined,
 				undefined,
+				undefined,
 			);
 
 			expect(getPollFunctions).toHaveBeenCalledWith(
@@ -1458,6 +1544,7 @@ describe('TriggerExecutionContextFactory', () => {
 				expect.any(Function),
 				fence,
 				undefined,
+				undefined,
 			);
 		});
 
@@ -1484,6 +1571,7 @@ describe('TriggerExecutionContextFactory', () => {
 				expect.any(Function),
 				fence,
 				prefetched,
+				undefined,
 			);
 		});
 

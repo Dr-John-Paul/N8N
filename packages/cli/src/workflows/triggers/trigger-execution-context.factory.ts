@@ -1,4 +1,6 @@
 import { Logger } from '@n8n/backend-common';
+import { GlobalConfig } from '@n8n/config';
+import { Time } from '@n8n/constants';
 import type { IWorkflowDb, PollerCursor, PollLeaseFence } from '@n8n/db';
 import { Service } from '@n8n/di';
 import { ensureError } from '@n8n/utils/errors/ensure-error';
@@ -79,6 +81,7 @@ export class TriggerExecutionContextFactory {
 		private readonly ownershipService: OwnershipService,
 		private readonly nodeTypes: NodeTypes,
 		private readonly pollCursorService: PollCursorService,
+		private readonly globalConfig: GlobalConfig,
 	) {
 		this.logger = this.logger.scoped(['workflow-activation']);
 	}
@@ -277,9 +280,18 @@ export class TriggerExecutionContextFactory {
 		resolveWorkflowData: () => Promise<IWorkflowBase>,
 		fence?: PollLeaseFence,
 		prefetchedCursor?: PollerCursor,
+		// Optional: the legacy activation paths register poll functions without a
+		// dispatch reporter, so only the durable task handler passes a callback.
+		onDispatched?: () => void,
 	): IGetExecutePollFunctions {
 		return (workflow: Workflow, node: INode) => {
 			let emitChain: Promise<unknown> = Promise.resolve();
+			const ceilingMs =
+				Math.min(
+					this.globalConfig.scheduler.pollTimeoutSeconds,
+					this.globalConfig.scheduler.leaseDurationSeconds,
+				) * Time.seconds.toMilliseconds;
+			const pollBudgetMs = ceilingMs - Math.max(0.2 * ceilingMs, 5_000);
 			// A poll's staged snapshot lives in an async scope entered per poll, rather
 			// than in a variable per node: only the poll that staged it can commit it, and
 			// two overlapping polls of the same node never share a slot. An unmigrated
@@ -356,7 +368,11 @@ export class TriggerExecutionContextFactory {
 								fence,
 							);
 				});
-				emitChain = executePromise.catch(() => {});
+				emitChain = executePromise
+					.then((executionId) => {
+						if (executionId) onDispatched?.();
+					})
+					.catch(() => {});
 
 				if (donePromise) this.settleDonePromise(executePromise, donePromise);
 
@@ -413,6 +429,7 @@ export class TriggerExecutionContextFactory {
 				__commitCursor,
 				__runPoll,
 				resolveNodeStaticData,
+				() => pollBudgetMs,
 			);
 		};
 	}
@@ -427,6 +444,7 @@ export class TriggerExecutionContextFactory {
 		node: INode,
 		fence?: PollLeaseFence,
 		prefetchedCursor?: PollerCursor,
+		onDispatched?: () => void,
 	): Promise<{ workflow: Workflow; pollFunctions: IPollFunctions }> {
 		const workflow = new Workflow({
 			id: workflowData.id,
@@ -455,6 +473,7 @@ export class TriggerExecutionContextFactory {
 			resolveWorkflowData,
 			fence,
 			prefetchedCursor,
+			onDispatched,
 		);
 		// getPollFunctions already closed over these; its signature still requires them.
 		const pollFunctions = getPollFunctions(workflow, node, additionalData, 'trigger', 'update');
