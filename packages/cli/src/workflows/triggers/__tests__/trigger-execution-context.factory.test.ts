@@ -1074,8 +1074,7 @@ describe('TriggerExecutionContextFactory', () => {
 				expect(unhandled).toEqual([]);
 			});
 
-			test('notifies onDispatched once per handed-off emit, skipping fenced-out ones', async () => {
-				const onDispatched = vi.fn();
+			const buildDispatchContext = (onDispatched: () => void) => {
 				const getPollFunctions = factory.getExecutePollFunctions(
 					mock<IWorkflowBase>({ id: 'wf-1', name: 'Test Workflow' }),
 					additionalData,
@@ -1086,13 +1085,18 @@ describe('TriggerExecutionContextFactory', () => {
 					undefined,
 					onDispatched,
 				);
-				const dispatchContext = getPollFunctions(
+				return getPollFunctions(
 					workflow,
 					node,
 					additionalData,
 					mode,
 					activation,
 				) as RunnablePollFunctions;
+			};
+
+			test('notifies onDispatched once per handed-off emit, skipping fenced-out ones', async () => {
+				const onDispatched = vi.fn();
+				const dispatchContext = buildDispatchContext(onDispatched);
 
 				// The first emit is fenced out (no execution row), the second hands off.
 				workflowExecutionService.runPolledWorkflow
@@ -1109,6 +1113,46 @@ describe('TriggerExecutionContextFactory', () => {
 
 				expect(workflowExecutionService.runPolledWorkflow).toHaveBeenCalledTimes(2);
 				expect(onDispatched).toHaveBeenCalledTimes(1);
+			});
+
+			test('does not notify onDispatched when every emit was fenced out', async () => {
+				const onDispatched = vi.fn();
+				const dispatchContext = buildDispatchContext(onDispatched);
+
+				workflowExecutionService.runPolledWorkflow.mockResolvedValue(undefined);
+
+				await dispatchContext.__runPoll(async () => {
+					Object.assign(dispatchContext.getWorkflowStaticData('node'), { lastItemId: 'a' });
+					dispatchContext.__emit(pollData);
+				});
+				await sleep(0);
+
+				expect(workflowExecutionService.runPolledWorkflow).toHaveBeenCalledTimes(1);
+				expect(onDispatched).not.toHaveBeenCalled();
+			});
+
+			test('does not queue a later poll emit behind an earlier poll unsettled commit', async () => {
+				const firstRun = createDeferredPromise<string>();
+				workflowExecutionService.runPolledWorkflow
+					.mockReturnValueOnce(firstRun.promise)
+					.mockResolvedValueOnce('exec-2');
+
+				await context.__runPoll(async () => {
+					Object.assign(context.getWorkflowStaticData('node'), { lastItemId: 'a' });
+					context.__emit(pollData);
+				});
+				await sleep(0);
+
+				// The legacy activation path reuses one context for every tick, so a
+				// hung hand-off from one tick must not defer the next tick's dispatch.
+				// firstRun is left unresolved on purpose.
+				await context.__runPoll(async () => {
+					Object.assign(context.getWorkflowStaticData('node'), { lastItemId: 'b' });
+					context.__emit(pollData);
+				});
+				await sleep(0);
+
+				expect(workflowExecutionService.runPolledWorkflow).toHaveBeenCalledTimes(2);
 			});
 		});
 
@@ -1149,6 +1193,9 @@ describe('TriggerExecutionContextFactory', () => {
 			test.each([
 				{ pollTimeoutSeconds: 45, leaseDurationSeconds: 60, expected: 36_000 },
 				{ pollTimeoutSeconds: 100, leaseDurationSeconds: 60, expected: 48_000 },
+				// The margin never eats more than half the ceiling, so a tiny (but
+				// schema-valid) timeout still yields a positive budget.
+				{ pollTimeoutSeconds: 4, leaseDurationSeconds: 60, expected: 2_000 },
 			])(
 				'derives $expected ms from a $pollTimeoutSeconds s timeout under a $leaseDurationSeconds s lease',
 				({ pollTimeoutSeconds, leaseDurationSeconds, expected }) => {

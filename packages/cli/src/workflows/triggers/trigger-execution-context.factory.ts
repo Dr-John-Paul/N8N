@@ -291,7 +291,8 @@ export class TriggerExecutionContextFactory {
 					this.globalConfig.scheduler.pollTimeoutSeconds,
 					this.globalConfig.scheduler.leaseDurationSeconds,
 				) * Time.seconds.toMilliseconds;
-			const pollBudgetMs = ceilingMs - Math.max(0.2 * ceilingMs, 5_000);
+			const marginMs = Math.min(Math.max(0.2 * ceilingMs, 5_000), ceilingMs / 2);
+			const pollBudgetMs = ceilingMs - marginMs;
 			// A poll's staged snapshot lives in an async scope entered per poll, rather
 			// than in a variable per node: only the poll that staged it can commit it, and
 			// two overlapping polls of the same node never share a slot. An unmigrated
@@ -302,6 +303,7 @@ export class TriggerExecutionContextFactory {
 			>();
 
 			const __runPoll = async <T>(poll: () => Promise<T>): Promise<T> => {
+				emitChain = Promise.resolve();
 				const resolved = await this.pollCursorService.resolveCursor(
 					workflowData.id,
 					node.id,

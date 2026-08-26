@@ -266,6 +266,23 @@ describe('PollTriggerTaskHandler', () => {
 			expect(pollFunctions.__commitCursor).toHaveBeenCalled();
 		});
 
+		test('stamps the dispatch marker while the poll is still running, not only at its end', async () => {
+			triggersAndPollers.runPollFunction.mockImplementation(async () => {
+				const onDispatched = triggerExecutionContextFactory.createPollExecutionContext.mock
+					.calls[0][4] as (() => void) | undefined;
+				onDispatched?.();
+				// The marker must be stamped the moment the emit hands off: if the
+				// process dies before poll() returns, the occurrence must not be
+				// retried and duplicate the execution.
+				expect(onDispatch).toHaveBeenCalledTimes(1);
+				return null;
+			});
+
+			const decision = await handler.execute(buildTask(), report);
+
+			expect(decision).toBe(report.dispatched());
+		});
+
 		test('still reports a dispatch when the trailing cursor commit fails after mid-poll emits', async () => {
 			triggersAndPollers.runPollFunction.mockImplementation(async () => {
 				const onDispatched = triggerExecutionContextFactory.createPollExecutionContext.mock
