@@ -279,6 +279,7 @@ export class TriggerExecutionContextFactory {
 		prefetchedCursor?: PollerCursor,
 	): IGetExecutePollFunctions {
 		return (workflow: Workflow, node: INode) => {
+			let emitChain: Promise<unknown> = Promise.resolve();
 			// A poll's staged snapshot lives in an async scope entered per poll, rather
 			// than in a variable per node: only the poll that staged it can commit it, and
 			// two overlapping polls of the same node never share a slot. An unmigrated
@@ -333,8 +334,9 @@ export class TriggerExecutionContextFactory {
 				// TODO(CAT-3202): resolves workflow data via callback so we
 				// can feature-flag between in-memory data and the published data
 				// service. Once the flag is removed, we'll call the service directly.
-				const executePromise = resolveWorkflowData().then(async (freshWorkflowData) =>
-					cursor === null
+				const executePromise = emitChain.then(async () => {
+					const freshWorkflowData = await resolveWorkflowData();
+					return cursor === null
 						? await this.workflowExecutionService.runWorkflow(
 								freshWorkflowData,
 								node,
@@ -352,8 +354,9 @@ export class TriggerExecutionContextFactory {
 								cursor,
 								responsePromise,
 								fence,
-							),
-				);
+							);
+				});
+				emitChain = executePromise.catch(() => {});
 
 				if (donePromise) this.settleDonePromise(executePromise, donePromise);
 

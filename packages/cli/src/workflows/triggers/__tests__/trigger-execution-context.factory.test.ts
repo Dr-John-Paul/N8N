@@ -999,6 +999,80 @@ describe('TriggerExecutionContextFactory', () => {
 			expect(cursors).toEqual([{ lastItemId: 'fast' }, { lastItemId: 'slow' }]);
 		});
 
+		describe('mid-poll emits', () => {
+			const unhandled: unknown[] = [];
+			const captureUnhandled = (reason: unknown) => unhandled.push(reason);
+
+			beforeEach(() => {
+				unhandled.length = 0;
+				process.on('unhandledRejection', captureUnhandled);
+			});
+
+			afterEach(() => {
+				process.off('unhandledRejection', captureUnhandled);
+			});
+
+			test('starts the next emit commit only after the previous one settled', async () => {
+				const firstRun = createDeferredPromise<string>();
+				workflowExecutionService.runPolledWorkflow
+					.mockReturnValueOnce(firstRun.promise)
+					.mockResolvedValueOnce('exec-2');
+
+				await context.__runPoll(async () => {
+					Object.assign(context.getWorkflowStaticData('node'), { lastItemId: 'a' });
+					context.__emit(pollData);
+					Object.assign(context.getWorkflowStaticData('node'), { lastItemId: 'b' });
+					context.__emit(pollData);
+				});
+				await sleep(0);
+
+				// The first commit is still in flight, so the second must not have started:
+				// the cursor write is last-write-wins, and an out-of-order commit would
+				// regress the cursor to the earlier batch.
+				expect(workflowExecutionService.runPolledWorkflow).toHaveBeenCalledTimes(1);
+
+				firstRun.resolve('exec-1');
+				await sleep(0);
+
+				expect(workflowExecutionService.runPolledWorkflow).toHaveBeenCalledTimes(2);
+				expect(unhandled).toEqual([]);
+			});
+
+			test('captures each emit cursor delta when the node calls __emit, not when its commit runs', async () => {
+				await context.__runPoll(async () => {
+					Object.assign(context.getWorkflowStaticData('node'), { lastItemId: 'a' });
+					context.__emit(pollData);
+					Object.assign(context.getWorkflowStaticData('node'), { lastItemId: 'b' });
+					context.__emit(pollData);
+				});
+				await sleep(0);
+
+				const cursors = workflowExecutionService.runPolledWorkflow.mock.calls.map(
+					(call) => call[5],
+				);
+				expect(cursors).toEqual([{ lastItemId: 'a' }, { lastItemId: 'b' }]);
+			});
+
+			test('runs the next emit commit even when the previous one rejected', async () => {
+				workflowExecutionService.runPolledWorkflow
+					.mockRejectedValueOnce(new UnexpectedError('db down'))
+					.mockResolvedValueOnce('exec-2');
+
+				await context.__runPoll(async () => {
+					Object.assign(context.getWorkflowStaticData('node'), { lastItemId: 'a' });
+					context.__emit(pollData);
+					Object.assign(context.getWorkflowStaticData('node'), { lastItemId: 'b' });
+					context.__emit(pollData);
+				});
+				await sleep(0);
+				await new Promise((resolve) => setImmediate(resolve));
+
+				expect(workflowExecutionService.runPolledWorkflow).toHaveBeenCalledTimes(2);
+				expect(scopedLogger.error).toHaveBeenCalled();
+				expect(unhandled).toEqual([]);
+			});
+		});
+
 		test('throws when the node reads its static data outside of a poll', () => {
 			expect(() => context.getWorkflowStaticData('node')).toThrow(UnexpectedError);
 		});
