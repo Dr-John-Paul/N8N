@@ -2,12 +2,7 @@ import { BinaryDataQueryDto, BinaryDataSignedQueryDto, ViewableMimeTypes } from 
 import { Get, Query, RestController } from '@n8n/decorators';
 import { Request, Response } from 'express';
 import { JsonWebTokenError } from 'jsonwebtoken';
-import {
-	BinaryDataService,
-	FileNotFoundError,
-	getHtmlSandboxCSP,
-	isValidNonDefaultMode,
-} from 'n8n-core';
+import { BinaryDataService, FileNotFoundError, getHtmlSandboxCSP, isStoredMode } from 'n8n-core';
 
 import { BadRequestError } from '@/errors/response-errors/bad-request.error';
 
@@ -60,7 +55,7 @@ export class BinaryDataController {
 
 		const mode = binaryDataId.substring(0, separatorIndex);
 
-		if (!isValidNonDefaultMode(mode)) {
+		if (!isStoredMode(mode)) {
 			throw new BadRequestError('Invalid binary data mode');
 		}
 
