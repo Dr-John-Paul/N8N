@@ -3718,6 +3718,9 @@ importers:
 
   packages/@n8n/task-runner:
     dependencies:
+      '@n8n/backend-network':
+        specifier: workspace:*
+        version: link:../backend-network
       '@n8n/config':
         specifier: workspace:*
         version: link:../config
