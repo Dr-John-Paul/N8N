@@ -1157,7 +1157,11 @@ describe('TriggerExecutionContextFactory', () => {
 		});
 
 		describe('getPollBudgetMs', () => {
-			const buildBudgetContext = (pollTimeoutSeconds: number, leaseDurationSeconds: number) => {
+			const buildBudgetContext = (
+				pollTimeoutSeconds: number,
+				leaseDurationSeconds: number,
+				fence?: { taskId: string; leaseEpoch: number },
+			) => {
 				const globalConfig = mock<GlobalConfig>({
 					scheduler: { pollTimeoutSeconds, leaseDurationSeconds },
 				});
@@ -1183,9 +1187,12 @@ describe('TriggerExecutionContextFactory', () => {
 					mode,
 					activation,
 					async () => mock<IWorkflowBase>({ id: 'wf-1', name: 'Test Workflow' }),
+					fence,
 				);
 				return getPollFunctions(workflow, node, additionalData, mode, activation);
 			};
+
+			const fence = { taskId: 'task-1', leaseEpoch: 1 };
 
 			// Budget = min(poll timeout, lease duration) minus a margin of
 			// max(20%, 5s), so a node that exhausts it still finishes its
@@ -1199,10 +1206,17 @@ describe('TriggerExecutionContextFactory', () => {
 			])(
 				'derives $expected ms from a $pollTimeoutSeconds s timeout under a $leaseDurationSeconds s lease',
 				({ pollTimeoutSeconds, leaseDurationSeconds, expected }) => {
-					const budgetContext = buildBudgetContext(pollTimeoutSeconds, leaseDurationSeconds);
+					const budgetContext = buildBudgetContext(pollTimeoutSeconds, leaseDurationSeconds, fence);
 					expect(budgetContext.getPollBudgetMs()).toBe(expected);
 				},
 			);
+
+			test('keeps the generous PollContext default for a poll that runs without a lease', () => {
+				// The legacy in-memory path has no poll timeout and no lease, so the
+				// scheduler-derived budget must not apply there.
+				const budgetContext = buildBudgetContext(45, 60);
+				expect(budgetContext.getPollBudgetMs()).toBe(300_000);
+			});
 		});
 
 		test('throws when the node reads its static data outside of a poll', () => {
