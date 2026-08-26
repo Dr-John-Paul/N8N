@@ -72,7 +72,8 @@ type ModuleName =
 	| 'source-control'
 	| 'git-connections'
 	| 'token-exchange'
-	| 'workflow-reviews';
+	| 'workflow-reviews'
+	| 'policy-infrastructure';
 
 export interface SetupProps {
 	endpointGroups?: EndpointGroup[];
