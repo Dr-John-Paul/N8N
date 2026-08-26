@@ -84,3 +84,15 @@ export class DuplicateOwnerResolverError extends Error {
 		this.name = 'DuplicateOwnerResolverError';
 	}
 }
+
+/**
+ * Raised when a scheduler is composed with dependencies that cannot work
+ * together (e.g. a reconciliation pass without the shared clock its windows
+ * are computed on).
+ */
+export class InvalidSchedulerDepsError extends Error {
+	constructor(message: string) {
+		super(message);
+		this.name = 'InvalidSchedulerDepsError';
+	}
+}
