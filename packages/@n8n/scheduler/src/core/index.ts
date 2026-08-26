@@ -30,6 +30,7 @@ export { provision, deprovision, createJobProvisioner, scheduleFingerprint } fro
 export type {
 	JobProvisioner,
 	JobProvisionerDeps,
+	OwnedScope,
 	ProvisionTransaction,
 	RunInProvisionTransaction,
 	DeprovisionTransaction,
@@ -83,7 +84,13 @@ export type {
 	ReconciliationSummary,
 	ScheduledJobOwnerResolver,
 } from './reconciliation';
-export { DuplicateOwnerResolverError, InvalidOwnerTypeError } from './errors';
+export {
+	DuplicateOwnerResolverError,
+	InvalidOwnerTypeError,
+	UnregisteredOwnerTypeError,
+	InvalidOwnerIdError,
+	InvalidOwnerMemberIdError,
+} from './errors';
 export type { RetentionOptions, RetentionSummary } from './retention';
 
 export { SpanStatus, noopTracer } from '../observability/tracer';
